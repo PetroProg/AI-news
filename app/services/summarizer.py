@@ -175,9 +175,9 @@ class SummarizerService:
         summarized_count = 0
 
         # Rate limiting guard: Gemini free-tier allows max 15 RPM.
-        # Enforcing a minimum 4.5s interval between requests guarantees <= 13.3 RPM under all conditions.
+        # Enforcing a minimum 6.0s interval between requests guarantees <= 10.0 RPM, leaving headroom for quizzes/other tools.
         is_gemini = "gemini" in getattr(self.ai_client, "model", "").lower()
-        min_request_interval = 4.5 if is_gemini else 0.5
+        min_request_interval = 6.0 if is_gemini else 0.5
         last_request_time = 0.0
 
         # Fetch recent summarized articles for cross-article context to prevent contradictions

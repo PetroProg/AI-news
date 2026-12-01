@@ -448,7 +448,8 @@ class QuizService:
 
         if settings.AI_PROVIDER == "gemini" and settings.GEMINI_API_KEY:
             try:
-                gemini_url = f"{settings.GEMINI_BASE_URL.rstrip('/')}/models/{settings.GEMINI_MODEL}:generateContent?key={settings.GEMINI_API_KEY}"
+                gemini_url = f"{settings.GEMINI_BASE_URL.rstrip('/')}/models/{settings.GEMINI_MODEL}:generateContent"
+                gemini_headers = {"x-goog-api-key": settings.GEMINI_API_KEY}
                 gemini_payload = {
                     "contents": [
                         {
@@ -463,7 +464,7 @@ class QuizService:
                     }
                 }
                 async with httpx.AsyncClient(timeout=25.0) as client:
-                    resp = await client.post(gemini_url, json=gemini_payload)
+                    resp = await client.post(gemini_url, json=gemini_payload, headers=gemini_headers)
                     resp.raise_for_status()
                     data = resp.json()
 

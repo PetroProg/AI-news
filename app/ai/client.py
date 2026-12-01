@@ -143,7 +143,8 @@ class GeminiClient:
         )
         user_prompt = f"{source_prefix}Заголовок: {title}\nТекст: {truncated_text}{context_block}"
 
-        url = f"{self.base_url}/models/{self.model}:generateContent?key={self.api_key}"
+        url = f"{self.base_url}/models/{self.model}:generateContent"
+        headers = {"x-goog-api-key": self.api_key}
         payload = {
             "contents": [
                 {
@@ -166,7 +167,7 @@ class GeminiClient:
                 attempt_str = f" [attempt {attempt + 1}/{max_retries + 1}]" if attempt > 0 else ""
                 logger.info("Sending article '%s' to Gemini (%s)%s...", title[:35], self.model, attempt_str)
                 async with httpx.AsyncClient(timeout=self.timeout) as client:
-                    response = await client.post(url, json=payload)
+                    response = await client.post(url, json=payload, headers=headers)
                     if response.status_code == 429:
                         if attempt < max_retries:
                             retry_after = backoff_delays[attempt]
