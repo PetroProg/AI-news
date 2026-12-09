@@ -40,6 +40,7 @@ services:
         condition: service_healthy
     volumes:
       - .:/app
+      - ${HOME}/.ssh/news_ai_bot_ed25519:/home/appuser/.ssh/id_ed25519:ro
 
   postgres:
     image: postgres:16-alpine
