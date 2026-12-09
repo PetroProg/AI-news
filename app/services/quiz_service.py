@@ -343,7 +343,7 @@ class QuizService:
 
     @classmethod
     async def _generate_and_store(cls, category: str) -> Optional[Dict[str, Any]]:
-        """Generate a new challenge using the local Ollama LLM and append to memory."""
+        """Generate a new challenge using Gemini LLM and append to memory."""
         lock = _GENERATING_LOCKS[category]
         if lock.locked():
             return None  # Generation already in progress for this category
@@ -365,9 +365,7 @@ class QuizService:
 
     @classmethod
     async def _call_llm_for_quiz(cls, category: str) -> Optional[Dict[str, Any]]:
-        """Query Ollama with customized prompts depending on category."""
-        base_url = settings.OLLAMA_BASE_URL.rstrip("/")
-        model = settings.OLLAMA_MODEL
+        """Query Google Gemini with customized prompts depending on category."""
 
         topics_map = {
             "ai": [
@@ -446,88 +444,51 @@ class QuizService:
             )
             user_prompt = f"Придумай задачу по современному AI на тему: {topic}."
 
-        if settings.AI_PROVIDER == "gemini" and settings.GEMINI_API_KEY:
-            try:
-                gemini_url = f"{settings.GEMINI_BASE_URL.rstrip('/')}/models/{settings.GEMINI_MODEL}:generateContent"
-                gemini_headers = {"x-goog-api-key": settings.GEMINI_API_KEY}
-                gemini_payload = {
-                    "contents": [
-                        {
-                            "parts": [
-                                {"text": f"{system_prompt}\n\nЗадача: {user_prompt}"}
-                            ]
-                        }
-                    ],
-                    "generationConfig": {
-                        "responseMimeType": "application/json",
-                        "temperature": 0.85,
-                    }
-                }
-                async with httpx.AsyncClient(timeout=25.0) as client:
-                    resp = await client.post(gemini_url, json=gemini_payload, headers=gemini_headers)
-                    resp.raise_for_status()
-                    data = resp.json()
-
-                candidates = data.get("candidates", [])
-                if candidates:
-                    content = candidates[0].get("content", {}).get("parts", [{}])[0].get("text", "").strip()
-                    parsed = json.loads(content)
-                    if isinstance(parsed, dict) and parsed.get("question") and isinstance(parsed.get("options"), list) and len(parsed.get("options", [])) == 4:
-                        if not parsed.get("explanation"):
-                            parsed["explanation"] = "Правильный ответ: " + str(parsed["options"][0])
-                        parsed["correct"] = 0
-                        return parsed
-            except Exception as gem_err:
-                logger.warning("Gemini quiz generation failed: %s, falling back to Ollama...", gem_err)
-
-        payload = {
-            "model": model,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt}
-            ],
-            "format": "json",
-            "stream": False,
-            "options": {
-                "temperature": 0.85,
-                "num_predict": 450
-            }
-        }
-
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            resp = await client.post(f"{base_url}/api/chat", json=payload)
-            resp.raise_for_status()
-            data = resp.json()
-
-        content = data.get("message", {}).get("content", "").strip()
-        if not content:
+        if not settings.GEMINI_API_KEY:
+            logger.warning("GEMINI_API_KEY is not configured; skipping quiz generation.")
             return None
-
-        # Clean potential markdown wrapping
-        if "```" in content:
-            match = re.search(r'```(?:json)?\s*([\s\S]*?)\s*```', content)
-            if match:
-                content = match.group(1).strip()
 
         try:
-            parsed = json.loads(content)
-        except Exception:
-            start = content.find("{")
-            end = content.rfind("}")
-            if start != -1 and end != -1 and end > start:
-                parsed = json.loads(content[start:end+1])
-            else:
+            gemini_url = f"{settings.GEMINI_BASE_URL.rstrip('/')}/models/{settings.GEMINI_MODEL}:generateContent"
+            gemini_headers = {"x-goog-api-key": settings.GEMINI_API_KEY}
+            gemini_payload = {
+                "contents": [
+                    {
+                        "parts": [
+                            {"text": f"{system_prompt}\n\nЗадача: {user_prompt}"}
+                        ]
+                    }
+                ],
+                "generationConfig": {
+                    "responseMimeType": "application/json",
+                    "temperature": 0.85,
+                }
+            }
+            async with httpx.AsyncClient(timeout=25.0) as client:
+                resp = await client.post(gemini_url, json=gemini_payload, headers=gemini_headers)
+                resp.raise_for_status()
+                data = resp.json()
+
+            candidates = data.get("candidates", [])
+            if not candidates:
                 return None
 
-        if not isinstance(parsed, dict):
-            return None
+            content = candidates[0].get("content", {}).get("parts", [{}])[0].get("text", "").strip()
+            if not content:
+                return None
 
-        if not parsed.get("question") or not isinstance(parsed.get("options"), list) or len(parsed.get("options", [])) != 4:
-            return None
+            if "```" in content:
+                match = re.search(r'```(?:json)?\s*([\s\S]*?)\s*```', content)
+                if match:
+                    content = match.group(1).strip()
 
-        if not parsed.get("explanation"):
-            parsed["explanation"] = "Правильный ответ: " + str(parsed["options"][0])
+            parsed = json.loads(content)
+            if isinstance(parsed, dict) and parsed.get("question") and isinstance(parsed.get("options"), list) and len(parsed.get("options", [])) == 4:
+                if not parsed.get("explanation"):
+                    parsed["explanation"] = "Правильный ответ: " + str(parsed["options"][0])
+                parsed["correct"] = 0
+                return parsed
+        except Exception as gem_err:
+            logger.warning("Gemini quiz generation failed: %s", gem_err)
 
-        parsed["correct"] = 0
-        return parsed
-
+        return None

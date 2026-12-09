@@ -41,7 +41,7 @@ class TestSourcesAndStatsApi(unittest.TestCase):
         self.assertEqual(data["summarized_count"], 420)
         self.assertIn("ai_provider", data)
         self.assertIn("gemini_model", data)
-        self.assertIn("ollama_model", data)
+        self.assertNotIn("ollama_model", data)
 
         serialized = str(data).lower()
         for forbidden in ("api_key", "password", "token", "secret"):

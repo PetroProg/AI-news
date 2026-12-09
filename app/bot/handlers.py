@@ -118,7 +118,7 @@ async def cmd_generate_digest(message: Message):
 @router.message(Command("status"))
 @router.message(F.text.in_(["🖥 Server Status", "🖥 Статус сервера", "🖥 Status"]))
 async def cmd_status(message: Message):
-    """Reports system health: database stats and Ollama GPU worker status."""
+    """Reports system health: database stats and AI engine status."""
     now_local = datetime.now(ZoneInfo("Europe/Zurich")).strftime("%d.%m.%Y %H:%M:%S")
 
     # 1. Database statistics
@@ -142,21 +142,12 @@ async def cmd_status(message: Message):
         icon = "🟢" if free_gb >= warn_th else ("🟡" if free_gb >= crit_th else "🔴")
         disk_line = f"💾 **Disk Space:** {icon} `{free_gb:.1f} GB free` (of {total_gb:.1f} GB, {used_pct:.0f}% used)\n"
 
-    # 3. Check AI Engine reachability
-    if settings.AI_PROVIDER == "gemini" and settings.GEMINI_API_KEY:
+    # 3. Check AI Engine status
+    if settings.GEMINI_API_KEY:
         ai_status = f"🟢 Online (Google Gemini: {settings.GEMINI_MODEL})"
-        ai_endpoint = "Google Cloud Generative AI"
     else:
-        try:
-            async with httpx.AsyncClient(timeout=3.0) as client:
-                resp = await client.get(f"{settings.OLLAMA_BASE_URL}/api/tags")
-                if resp.status_code == 200:
-                    ai_status = f"🟢 Online (Ollama: {settings.OLLAMA_MODEL})"
-                else:
-                    ai_status = "🔴 Unavailable"
-        except Exception:
-            ai_status = "🔴 Offline"
-        ai_endpoint = settings.OLLAMA_BASE_URL
+        ai_status = "🔴 Offline (GEMINI_API_KEY not configured)"
+    ai_endpoint = "Google Cloud Generative AI"
 
     text = (
         f"🖥 **News AI System Status**\n\n"

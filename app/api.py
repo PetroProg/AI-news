@@ -1357,7 +1357,6 @@ async def get_stats(session: AsyncSession = Depends(get_db_session)) -> Dict[str
         "summarized_count": summarized_articles or 0,
         "ai_provider": settings.AI_PROVIDER,
         "gemini_model": settings.GEMINI_MODEL,
-        "ollama_model": settings.OLLAMA_MODEL,
         "status": "online",
     }
 
@@ -2276,18 +2275,15 @@ async def get_server_health() -> Dict[str, Any]:
     # 3. Check running services
     srv_checks = {
         "ainews": True,
-        "ollama": False,
         "rssbridge": False,
         "beszel": False,
     }
     try:
         beszel_base = settings.BESZEL_URL.rstrip("/")
         async with httpx.AsyncClient(timeout=0.8) as client:
-            t_ol = client.get("http://news_ai_ollama:11434/api/tags")
             t_rss = client.get("http://news_ai_rss_bridge:80/")
             t_bz = client.get(f"{beszel_base}/api/health")
-            r_ol, r_rss, r_bz = await asyncio.gather(t_ol, t_rss, t_bz, return_exceptions=True)
-            srv_checks["ollama"] = not isinstance(r_ol, Exception) and (200 <= r_ol.status_code < 400)
+            r_rss, r_bz = await asyncio.gather(t_rss, t_bz, return_exceptions=True)
             srv_checks["rssbridge"] = not isinstance(r_rss, Exception) and (200 <= r_rss.status_code < 400)
             srv_checks["beszel"] = not isinstance(r_bz, Exception) and (200 <= r_bz.status_code < 400)
     except Exception:
@@ -2310,15 +2306,6 @@ async def get_server_health() -> Dict[str, Any]:
             "port": 8090,
             "desc": "Мониторинг ресурсов и метрики",
             "online": srv_checks["beszel"],
-            "url_path": "/"
-        },
-        {
-            "id": "ollama",
-            "name": "Ollama",
-            "icon": "🦙",
-            "port": 11434,
-            "desc": "Локальные нейросети / LLM",
-            "online": srv_checks["ollama"],
             "url_path": "/"
         },
         {

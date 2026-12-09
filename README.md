@@ -8,11 +8,10 @@
 [![aiogram 3.x](https://img.shields.io/badge/Telegram_Bot-aiogram_3.x-2CA5E0.svg?logo=telegram&logoColor=white)](https://docs.aiogram.dev/)
 [![Telethon](https://img.shields.io/badge/Telegram_Ingestion-Telethon_MTProto-blue.svg)](https://docs.telethon.dev/)
 [![Google Gemini](https://img.shields.io/badge/AI_Engine-Gemini_Flash-8E75B2.svg?logo=google&logoColor=white)](https://ai.google.dev/)
-[![Ollama](https://img.shields.io/badge/Local_Fallback_LLM-Qwen_2.5_7B-black.svg?logo=ollama&logoColor=white)](https://ollama.ai/)
 [![AdGuard Home](https://img.shields.io/badge/DNS_Shield-AdGuard_Home-68bc71.svg?logo=adguard&logoColor=white)](https://adguard.com/)
 [![Tailscale](https://img.shields.io/badge/Mesh_VPN-Tailscale-235882.svg?logo=tailscale&logoColor=white)](https://tailscale.com/)
 
-> **A 100% self-hosted, 24/7 autonomous intelligence and homelab security platform running on an energy-efficient Ubuntu Linux server (`petroprog`). It ingests news across ~40 channels (RSS, Telegram MTProto, Instagram via RSS-Bridge), sanitizes noise and ads, performs deep neural summarization using Google Gemini (with local Ollama fallback), delivers scheduled morning and evening intelligence briefings via Telegram, and provides a Cyber-Ops Web Dashboard with integrated Tailscale mesh monitoring, AdGuard DNS Shield, server battery/disk watchdogs, and Wake-on-LAN workstation control.**
+> **A 100% self-hosted, 24/7 autonomous intelligence and homelab security platform running on an energy-efficient Ubuntu Linux server (`petroprog`). It ingests news across ~40 channels (RSS, Telegram MTProto, Instagram via RSS-Bridge), sanitizes noise and ads, performs deep neural summarization using Google Gemini, delivers scheduled morning and evening intelligence briefings via Telegram, and provides a Cyber-Ops Web Dashboard with integrated Tailscale mesh monitoring, AdGuard DNS Shield, server battery/disk watchdogs, and Wake-on-LAN workstation control.**
 
 ---
 
@@ -64,7 +63,6 @@ Modern information consumption across Telegram, RSS feeds, and technical portals
 
 ### 🧠 3. Dual AI Summarization Engine
 - **Primary AI (Google Gemini):** Powered by `gemini-2.5-flash` / `gemini-3.5-flash-lite` through `GeminiClient` with strict pacing (4.5s delay between requests to guarantee $\le 13.3$ RPM, staying safe within free tier limits) and exponential backoff retry.
-- **Local Fallback (Ollama + Qwen 2.5 7B):** Containerized local worker providing offline inference fallback.
 - **Strict Structured Schemas:** Generates rating, domain category, concise Russian synopsis, key points, and impact analysis.
 
 ### 🛡️ 4. SYNAPSE // Net-Sec Ops HUD
@@ -129,7 +127,6 @@ To operate reliably on the free Google Gemini tier without hitting HTTP 429 Too 
 1. **Start-to-Start Pacing:** A strict 4.5-second pacing interval between requests guarantees an operating rate of $\le 13.3$ RPM (below the 15 RPM ceiling).
 2. **Exponential Backoff:** If a 429 or network timeout occurs, `GeminiClient` retries up to 3 times (`5s -> 10s -> 20s`) respecting the `Retry-After` header.
 3. **Database String Slicing:** Text fields are automatically sliced (`external_id[:1020]`, `title[:490]`, `author[:490]`) to protect PostgreSQL from `StringDataRightTruncationError`.
-4. **Fallback Mechanism:** If the Gemini API becomes unavailable, tasks fall back to local `news_ai_ollama` running `qwen2.5:7b`.
 
 ---
 
@@ -188,7 +185,7 @@ Articles marked as `REPORTED` are archived in PostgreSQL and never re-sent in fu
 | **Database** | Relational Store | PostgreSQL 16 Alpine, asyncpg, SQLAlchemy 2.0, Alembic |
 | **Telegram Ingestion** | Channel Scraper | Telethon (MTProto API), Pyrogram |
 | **Telegram Bot** | Bot & Automation | aiogram 3.x, APScheduler 3.x |
-| **AI Summarization** | Cloud & Local | Google Gemini API (`gemini-2.5-flash`), Ollama (`qwen2.5:7b`) |
+| **AI Summarization** | Cloud | Google Gemini API (`gemini-3.5-flash-lite`) |
 | **DNS & Security** | Ad-Blocking & DNS | AdGuard Home (DoH, DNS-over-TLS, blocklists) |
 | **Network & Mesh** | Secure Networking | Tailscale, WireGuard Mesh |
 | **Frontend** | Web UI & PWA | HTML5 Canvas, Tailwind CSS, Vanilla JS, Service Workers |
@@ -255,10 +252,6 @@ POSTGRES_PORT=5432
 GEMINI_API_KEY=your_gemini_api_key
 GEMINI_MODEL=gemini-2.5-flash
 
-# Local AI Fallback (Ollama)
-OLLAMA_BASE_URL=http://news_ai_ollama:11434
-OLLAMA_MODEL=qwen2.5:7b
-
 # Telegram Ingestion (Telethon)
 TELEGRAM_API_ID=12345678
 TELEGRAM_API_HASH=your_32_character_hash
@@ -304,7 +297,6 @@ Expected active services:
 - `news_ai_app`: FastAPI backend & dashboard (port `8000`, Tailscale HTTPS `:8444`)
 - `news_ai_bot`: Telegram Bot, scheduler, and hardware watchdogs
 - `news_ai_postgres`: PostgreSQL 16 database (port `5432`)
-- `news_ai_ollama`: Ollama LLM worker (port `11434`)
 - `news_ai_rss_bridge`: RSS-Bridge for Instagram (port `3000`)
 - `news_ai_adguard`: AdGuard Home DNS shield (ports `53`, `3053`)
 - `news_ai_beszel` & `news_ai_beszel_agent`: Beszel Hub & host/container telemetry agent (port `8090` / `45876`)
