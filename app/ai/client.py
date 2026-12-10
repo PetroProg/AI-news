@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import json
 import logging
 import re
@@ -24,17 +25,19 @@ SYSTEM_NEWS_ANALYSIS_PROMPT = (
     "- 'Футбол': ТОЛЬКО мужской мировой и европейский футбол (Лига Чемпионов, Ла Лига, АПЛ, Эль-Класико, Барселона, Реал, ключевые официальные трансферы). СТРОГО ИСКЛЮЧАЙ ЖЕНСКИЙ ФУТБОЛ! Любым новостям про женский футбол (женские лиги, женский ЧМ или Кубок мира, женский Арсенал/Барселону, WSL) СТРОГО ставь важность 1.0 (будут отсеяны)! ВАЖНО: Если новость получена из футбольного источника (SkySports Football, BBC Sport Football, The Guardian Football, newsbarca, champ_football, transferyi), категория ОБЯЗАТЕЛЬНО 'Футбол'! Ключевым событиям (победы в топ-матчах, Эль-Класико, Лига Чемпионов, крупные официальные трансферы уровня 'Here we go', ключевые новости 'Барселоны' и Месси) ставь высокую важность (8.0 - 9.5)! Рядовым тренировкам, слухам и мелким инфоповодам ставь 4.0 - 6.5. ИГНОРИРУЙ новости про российский футбол, РПЛ, фигурное катание, хоккей и локальный спорт (таким новостям ставь строго 1.0)!\n"
     "- 'F1': Формула-1, автоспорт, гонки, пилоты (Верстаппен, Хэмилтон, Леклер, Норрис), команды (Red Bull, Ferrari, Mercedes, McLaren), Гран-при, квалификации, спринты. ВАЖНО: оценивай высоко (7.5-9.5) ТОЛЬКО реальные ключевые события: результаты квалификаций и гонок (победители, поул, подиум), официальные штрафы FIA, дисквалификации, официальные трансферы пилотов, технические сходы/аварии лидеров. СУБЪЕКТИВНЫМ авторским колонкам, рассуждениям обозревателей, рейтингам и спискам ('5 победителей и проигравших', 'Power Rankings', 'советы беттерам') СТРОГО ставь важность 1.5 - 3.0!\n"
     "Оценка важности (importance_score от 1.0 до 10.0):\n"
-    "- 1.0 - 4.0 (МЕЛКОЕ / САРКАЗМ / МЕМЫ / СУБЪЕКТИВНЫЕ КОЛОНКИ / БЕЗ КОНТЕКСТА): сарказм, ирония, шуточные посты, рофлы, мемы, курьезные игровые моменты; субъективные авторские колонки мнений и списки без четких фактов и контекста (например: 'X победителей и проигравших', 'Power Rankings / Рейтинги силы', 'Кто впечатлил / разочаровал', 'Уроки для беттеров / советы по ставкам', рассуждения отдельных журналистов 'по мнению кого-то'); новости без конкретной фактуры или контекста. ВАЖНО: статьям без конкретных фактов и контекста СТРОГО ставь score от 1.5 до 3.5!\n"
+    "- 1.0 - 4.0 (МЕЛКОЕ / САРКАЗМ / МЕМЫ / КЛИКБЕЙТ / СУБЪЕКТИВНЫЕ КОЛОНКИ / БЕЗ КОНТЕКСТА): сарказм, ирония, шуточные посты, рофлы, мемы, курьезные игровые моменты; кликбейтные или громкие однострочные заявления без конкретных фактов, счёта, стадии турнира и подтверждения; субъективные авторские колонки мнений и списки без четких фактов и контекста (например: 'X победителей и проигравших', 'Power Rankings / Рейтинги силы', 'Кто впечатлил / разочаровал', 'Уроки для беттеров / советы по ставкам', рассуждения отдельных журналистов 'по мнению кого-то'); новости без конкретной фактуры или контекста. ВАЖНО: статьям без конкретных фактов и контекста СТРОГО ставь score от 1.5 до 3.5!\n"
     "- 4.1 - 5.5: оперативные микро-сигналы о пролете единичных дронов/шахедов ('курсом на...', 'угроза по баллистике', 'летит дрон', обрывки мониторинга), рядовые матчи групп CS2/футбола, слухи без подтверждения.\n"
     "- 7.5 - 9.5: важные события мирового уровня, сводки Воздушных сил, заявления ООН/НАТО, события в г. Дніпро/Днепр, новости о ТЦК и мобилизации, энергетика/удары. В CS2/спорте: официальные реальные трансферы и решафлы команд, победы в финалах/турнирах (мейджоры, гранд-финалы), официальные обновления/патчи игры от Valve.\n\n"
     "Запрет галлюцинаций и додумывания (КРИТИЧЕСКИ ВАЖНО):\n"
     "- ЗАПРЕЩЕНО выдумывать факты, результаты матчей, вылеты из турниров или события, которых нет в исходном тексте!\n"
     "- В киберспорте (CS2) и спорте короткие подписи к видеоклипам со словами 'КВАДРО', 'ЭЙС', 'КЛАТЧ', '-3', '-4', '-5', 'Команда — ВСЁ' описывают игровой момент ОДНОГО РАУНДА (хайлайт, например, уничтожение игроков соперника в раунде), а НЕ вылет команды с турнира! Пиши о вылете с турнира ТОЛЬКО если в тексте прямо сказано 'вылетают с турнира', 'покидают турнир', 'не выходят в плей-офф'.\n"
     "- Если текст новости очень короткий (1-6 слов, подпись к клипу/медиа), описывай строго буквальный смысл (например, игровой хайлайт раунда), не додумывая итог всего матча или турнира.\n"
+    "- ПРОВЕРКА ПО ИЗОБРАЖЕНИЮ (КРИТИЧЕСКИ ВАЖНО): если к посту прикреплено изображение (скриншот матча, статистика карты, таблица, инфографика), ОБЯЗАТЕЛЬНО сверь текст заголовка с фактами на изображении! Каналы часто пишут шуточные/кликбейтные подписи (например, 'Команда — ЧЕМПИОНЫ турнира', тогда как на скриншоте показан лишь счёт одной карты вроде Ancient 13:10, четвертьфинал или обычный игровой момент). При расхождении ВЕРЬ ИЗОБРАЖЕНИЮ: укажи в russian_title и short_summary реальный факт с картинки без кликбейта, а для шутки/мема/одной промежуточной карты ставь низкую важность (2.0 - 4.5).\n"
+    "- Если короткий Telegram-пост без картинки и без подтверждения в контексте других новостей состоит только из громкого лозунга без счёта, соперника и стадии турнира (например, 'Команда — чемпионы мейджора'), относись к нему скептически как к возможному рофлу/кликбейту и не ставь высокую важность (максимум 3.5 - 4.5).\n"
     "- ОБЯЗАТЕЛЬНО сверяйся с блоком 'Контекст других свежих новостей' (если он передан): твое резюме и заголовок НЕ ДОЛЖНЫ противоречить известным результатам матчей и фактам из соседних новостей!\n\n"
     "Язык и перевод:\n"
     "- СТРОГО русский язык (кроме 'Swiss'). Категорически запрещены китайские иероглифы, украинские или английские слова в ответе!\n"
-    "- Если заголовок или текст на украинском или английском языке — ОБЯЗАТЕЛЬНО переведи заголовок на русский язык и верни в поле russian_title. Если заголовок УЖЕ на русском языке (даже с никнеймами/брендами на латинице вроде NAVI, Spirit, tN1R, donk) — сохрани его точный смысл без отсебятины.\n"
+    "- Если заголовок или текст на украинском или английском языке — ОБЯЗАТЕЛЬНО переведи заголовок на русский язык и верни в поле russian_title. Если заголовок УЖЕ на русском языке (даже с никнеймами/брендами на латинице вроде NAVI, Spirit, tN1R, donk) — сохрани его точный смысл без отсебятины, НО если прикреплено изображение и заголовок оказался шуточным/кликбейтным (противоречит картинке), замени его в russian_title на точный фактический заголовок по изображению.\n"
     "- short_summary: 1-2 кратких емких предложения сути с КОНКРЕТНЫМИ ФАКТАМИ на русском языке. Запрещено писать размытые мета-фразы без контекста вроде 'Пилоты и команды, которые по мнению кого-то...'. Если новость шуточная или саркастичная — явно укажи, что это курьёз/шутка.\n"
     "- why_it_matters: 1 предложение почему это важно на русском языке.\n\n"
     "Формат JSON:\n"
@@ -58,6 +61,8 @@ class ArticleAnalysisResult(BaseModel):
     key_points: List[str] = Field(default_factory=list, description="2-3 key points in Russian")
     importance_score: float = Field(default=6.0, ge=1.0, le=10.0, description="Importance score")
     category: str = Field("IT", description="Topic category")
+    prompt_tokens: Optional[int] = Field(None, description="Prompt token count from API usage metadata")
+    completion_tokens: Optional[int] = Field(None, description="Completion token count from API usage metadata")
 
     @model_validator(mode="before")
     @classmethod
@@ -103,6 +108,7 @@ class BaseAIClient(Protocol):
         text: str,
         source_name: Optional[str] = None,
         recent_context: Optional[str] = None,
+        image_data: Optional[tuple[str, bytes]] = None,
     ) -> Optional[ArticleAnalysisResult]:
         ...
 
@@ -128,6 +134,7 @@ class GeminiClient:
         text: str,
         source_name: Optional[str] = None,
         recent_context: Optional[str] = None,
+        image_data: Optional[tuple[str, bytes]] = None,
     ) -> Optional[ArticleAnalysisResult]:
         """Analyze article and return structured JSON via Gemini API."""
         if not self.api_key:
@@ -141,18 +148,31 @@ class GeminiClient:
             if recent_context
             else ""
         )
-        user_prompt = f"{source_prefix}Заголовок: {title}\nТекст: {truncated_text}{context_block}"
+        vision_hint = (
+            "\n[К посту прикреплено изображение: обязательно проверь текст, счёт, карту и стадию турнира на картинке и сверь их с заголовком.]"
+            if image_data is not None
+            else ""
+        )
+        user_prompt = f"{source_prefix}Заголовок: {title}\nТекст: {truncated_text}{vision_hint}{context_block}"
+
+        parts: List[Dict[str, Any]] = [
+            {"text": f"{SYSTEM_NEWS_ANALYSIS_PROMPT}\n\nСтатья для анализа:\n{user_prompt}"}
+        ]
+        if image_data is not None:
+            mime_type, img_bytes = image_data
+            parts.append(
+                {
+                    "inline_data": {
+                        "mime_type": mime_type,
+                        "data": base64.b64encode(img_bytes).decode("ascii"),
+                    }
+                }
+            )
 
         url = f"{self.base_url}/models/{self.model}:generateContent"
         headers = {"x-goog-api-key": self.api_key}
         payload = {
-            "contents": [
-                {
-                    "parts": [
-                        {"text": f"{SYSTEM_NEWS_ANALYSIS_PROMPT}\n\nСтатья для анализа:\n{user_prompt}"}
-                    ]
-                }
-            ],
+            "contents": [{"parts": parts}],
             "generationConfig": {
                 "responseMimeType": "application/json",
                 "temperature": 0.2,
@@ -165,7 +185,8 @@ class GeminiClient:
         for attempt in range(max_retries + 1):
             try:
                 attempt_str = f" [attempt {attempt + 1}/{max_retries + 1}]" if attempt > 0 else ""
-                logger.info("Sending article '%s' to Gemini (%s)%s...", title[:35], self.model, attempt_str)
+                vision_tag = " [+vision]" if image_data is not None else ""
+                logger.info("Sending article '%s' to Gemini (%s)%s%s...", title[:35], self.model, vision_tag, attempt_str)
                 async with httpx.AsyncClient(timeout=self.timeout) as client:
                     response = await client.post(url, json=payload, headers=headers)
                     if response.status_code == 429:
@@ -208,12 +229,23 @@ class GeminiClient:
                         logger.error("Failed to parse Gemini JSON: %s", raw_text[:200])
                         return None
 
+                usage = data.get("usageMetadata") or {}
+                prompt_tokens = usage.get("promptTokenCount")
+                completion_tokens = usage.get("candidatesTokenCount")
+                if isinstance(prompt_tokens, int):
+                    parsed["prompt_tokens"] = prompt_tokens
+                if isinstance(completion_tokens, int):
+                    parsed["completion_tokens"] = completion_tokens
+
                 result = ArticleAnalysisResult(**parsed)
                 logger.info(
-                    "Gemini successfully analyzed '%s' (Score: %.1f, Cat: %s)",
+                    "Gemini successfully analyzed '%s' (Score: %.1f, Cat: %s, Tokens: %s/%s%s)",
                     title[:30],
                     result.importance_score,
                     result.category,
+                    result.prompt_tokens if result.prompt_tokens is not None else "?",
+                    result.completion_tokens if result.completion_tokens is not None else "?",
+                    vision_tag,
                 )
                 return result
 

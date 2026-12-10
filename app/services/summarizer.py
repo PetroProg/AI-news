@@ -1,7 +1,11 @@
 import asyncio
+import io
 import logging
+import re
 import time
+from pathlib import Path
 from typing import Any, Optional
+from PIL import Image
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -46,6 +50,82 @@ SWISS_PRIORITY_KEYWORDS = [
     "vaud", "lausanne", "fribourg", "palezieux", "palézieux", "oron", "renens",
     "bern", "berne", "geneve", "genève", "cff", "sbb", "infomaniak", "etml"
 ]
+
+BASE_DIR = Path(__file__).resolve().parent.parent.parent
+MEDIA_DIR = BASE_DIR / "media"
+VISION_MAX_TEXT_LEN = 120
+VISION_MAX_IMAGE_DIM = 1024
+VISION_MAX_FILE_BYTES = 15 * 1024 * 1024
+VISION_MAX_IMAGE_PIXELS = 25_000_000
+VISION_ALLOWED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
+_IMG_SRC_RE = re.compile(r'<img\b[^>]*\bsrc=["\']([^"\']+)["\']', re.IGNORECASE)
+_VIDEO_TAG_RE = re.compile(r'<video\b', re.IGNORECASE)
+_HTML_TAG_RE = re.compile(r'<[^>]+>')
+
+
+def extract_short_post_image(
+    raw_content: Optional[str],
+    cleaned_content: Optional[str] = None,
+    media_dir: Path = MEDIA_DIR,
+    max_text_len: int = VISION_MAX_TEXT_LEN,
+    max_dim: int = VISION_MAX_IMAGE_DIM,
+) -> Optional[tuple[str, bytes]]:
+    """Return resized JPEG bytes for short posts with a local /media/ image.
+
+    Skips long text posts, video posts (thumbnails), remote URLs, and invalid paths.
+    """
+    if not raw_content or _VIDEO_TAG_RE.search(raw_content):
+        return None
+
+    if cleaned_content and cleaned_content.strip():
+        plain_text = cleaned_content.strip()
+    else:
+        stripped = _HTML_TAG_RE.sub(" ", raw_content)
+        plain_text = re.sub(r"\s+", " ", stripped.replace("*", "").replace("_", "")).strip()
+
+    if len(plain_text) > max_text_len:
+        return None
+
+    match = _IMG_SRC_RE.search(raw_content)
+    if not match:
+        return None
+
+    src = match.group(1).strip()
+    if not src.startswith("/media/") or "\x00" in src:
+        return None
+
+    rel_path = src[len("/media/"):].lstrip("/")
+    if not rel_path:
+        return None
+
+    try:
+        media_root = media_dir.resolve()
+        img_path = (media_root / rel_path).resolve()
+        if not img_path.is_relative_to(media_root):
+            logger.warning("Blocked path traversal attempt in vision image src: %s", src)
+            return None
+        if img_path.suffix.lower() not in VISION_ALLOWED_EXTENSIONS:
+            return None
+        if not img_path.is_file():
+            return None
+        file_size = img_path.stat().st_size
+        if file_size <= 0 or file_size > VISION_MAX_FILE_BYTES:
+            logger.warning("Skipping vision image '%s' due to invalid size (%d bytes)", src, file_size)
+            return None
+
+        with Image.open(img_path) as img:
+            if img.width * img.height > VISION_MAX_IMAGE_PIXELS:
+                logger.warning("Skipping oversized vision image '%s' (%dx%d)", src, img.width, img.height)
+                return None
+            rgb_img = img.convert("RGB")
+            if max(rgb_img.size) > max_dim:
+                rgb_img.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
+            buf = io.BytesIO()
+            rgb_img.save(buf, format="JPEG", quality=85, optimize=True)
+            return ("image/jpeg", buf.getvalue())
+    except Exception as exc:
+        logger.warning("Failed to prepare vision image '%s': %s", src, exc)
+        return None
 
 
 
@@ -239,11 +319,17 @@ class SummarizerService:
 
             logger.info("Analyzing article ID %d: '%s' (Source: %s)...", article.id, article.title[:35], source_name)
 
+            vision_image = await asyncio.to_thread(
+                extract_short_post_image,
+                article.raw_content,
+                article.cleaned_content,
+            )
             analysis = await self.ai_client.analyze_article(
                 title=article.title,
                 text=article.cleaned_content or article.raw_content,
                 source_name=source_name,
                 recent_context=recent_context_str,
+                image_data=vision_image,
             )
 
             if not analysis:
@@ -418,10 +504,10 @@ class SummarizerService:
                 "гвардиола", "guardiola", "флик", "flick", "ла лига", "laliga", "апл", "premier league"
             ])
 
-            if is_cs_update and not is_meme_or_ad:
+            if is_cs_update and not is_meme_or_ad and score >= 4.5:
                 score = 9.5
                 logger.info("Article ID %d matched CS2 game update/patch! Set top score to %.1f", article.id, score)
-            elif is_final_or_winner and not is_meme_or_ad:
+            elif is_final_or_winner and not is_meme_or_ad and score >= 6.0:
                 score = max(score, 9.0)
                 logger.info("Article ID %d matched CS:GO finals/winner! Set score to %.1f", article.id, score)
             elif has_swiss_priority and not is_meme_or_ad:
@@ -444,8 +530,9 @@ class SummarizerService:
                 cyrillic_count = sum(1 for c in orig_title.lower() if ('а' <= c <= 'я') or c == 'ё')
                 is_placeholder = orig_title.lower() in ["", "новость", "news", "без заголовка"]
                 needs_translation = is_ukr_source or has_ukrainian or (cyrillic_count < 3) or is_placeholder
+                vision_title_override = vision_image is not None
 
-                if needs_translation and analysis.russian_title and len(analysis.russian_title.strip()) > 3:
+                if (needs_translation or vision_title_override) and analysis.russian_title and len(analysis.russian_title.strip()) > 3:
                     article.title = ContentCleaner.clean_title(analysis.russian_title)
                 else:
                     article.title = ContentCleaner.clean_title(orig_title)
@@ -474,6 +561,10 @@ class SummarizerService:
                     target_summary.why_it_matters = analysis.why_it_matters
                     target_summary.key_points = analysis.key_points
                     target_summary.model_used = self.ai_client.model
+                    if analysis.prompt_tokens is not None:
+                        target_summary.prompt_tokens = analysis.prompt_tokens
+                    if analysis.completion_tokens is not None:
+                        target_summary.completion_tokens = analysis.completion_tokens
                     logger.info("Updated existing summary for article ID %d", article.id)
                 else:
                     summary_record = Summary(
@@ -482,6 +573,8 @@ class SummarizerService:
                         why_it_matters=analysis.why_it_matters,
                         key_points=analysis.key_points,
                         model_used=self.ai_client.model,
+                        prompt_tokens=analysis.prompt_tokens,
+                        completion_tokens=analysis.completion_tokens,
                     )
                     self.session.add(summary_record)
 
