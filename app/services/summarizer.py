@@ -504,10 +504,10 @@ class SummarizerService:
                 "гвардиола", "guardiola", "флик", "flick", "ла лига", "laliga", "апл", "premier league"
             ])
 
-            if is_cs_update and not is_meme_or_ad and score >= 4.5:
+            if is_cs_update and not is_meme_or_ad:
                 score = 9.5
                 logger.info("Article ID %d matched CS2 game update/patch! Set top score to %.1f", article.id, score)
-            elif is_final_or_winner and not is_meme_or_ad and score >= 6.0:
+            elif is_final_or_winner and not is_meme_or_ad:
                 score = max(score, 9.0)
                 logger.info("Article ID %d matched CS:GO finals/winner! Set score to %.1f", article.id, score)
             elif has_swiss_priority and not is_meme_or_ad:

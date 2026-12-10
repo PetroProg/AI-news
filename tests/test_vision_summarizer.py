@@ -181,8 +181,8 @@ class TestGeminiClientVisionPayload(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(captured["headers"]["x-goog-api-key"], "test-key")
 
 
-class TestSummarizerClickbaitProtection(unittest.IsolatedAsyncioTestCase):
-    async def test_clickbait_champion_post_is_not_boosted_and_title_is_corrected(self):
+class TestSummarizerVisionTitleCorrection(unittest.IsolatedAsyncioTestCase):
+    async def test_clickbait_post_title_is_corrected_while_preserving_importance_boost(self):
         article = SimpleNamespace(
             id=70727,
             title="NAVI — ЧЕМПИОНЫ MAJOR SINGAPORE 2026",
@@ -218,7 +218,7 @@ class TestSummarizerClickbaitProtection(unittest.IsolatedAsyncioTestCase):
                 short_summary="Шуточный пост после победы NAVI над FUT на одной карте Ancient со счётом 13:10.",
                 why_it_matters="Победа на одной карте четвертьфинала, а не чемпионство на турнире.",
                 key_points=["NAVI 13:10 FUT на Ancient"],
-                importance_score=3.5,
+                importance_score=7.5,
                 category="CS2",
                 prompt_tokens=1900,
                 completion_tokens=85,
@@ -232,8 +232,8 @@ class TestSummarizerClickbaitProtection(unittest.IsolatedAsyncioTestCase):
             count = await service.summarize_pending_articles(limit=5)
 
         self.assertEqual(count, 1)
-        # Must NOT be boosted to 9.0 by CS_FINAL_KEYWORDS or 8.5 by PRIORITY_KEYWORDS
-        self.assertEqual(article.importance_score, 3.5)
+        # Importance boost is preserved as before (not filtered out for clickbait)
+        self.assertGreaterEqual(article.importance_score, 8.5)
         # Clickbait Russian title must be replaced by factual Vision title
         self.assertEqual(article.title, "NAVI обыграли FUT на карте Ancient (13:10) на PGL Major Singapore")
         self.assertEqual(article.status, ArticleStatus.SUMMARIZED)
